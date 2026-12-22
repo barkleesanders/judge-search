@@ -1,0 +1,12 @@
+{
+	// Typechecks the test files (src/*.test.ts, run with `node --test`) and,
+	// through their imports, the source modules they exercise. Kept separate
+	// from tsconfig.json so Node's globals stay off the Worker's type surface:
+	// only this config adds "node" to "types".
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"types": ["@cloudflare/workers-types", "node"]
+	},
+	"include": ["src/**/*.test.ts"],
+	"exclude": []
+}

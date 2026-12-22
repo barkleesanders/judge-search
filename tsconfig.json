@@ -17,7 +17,8 @@
 	// Test files run under Node, not workerd, so they need node: builtins that
 	// the Worker lib deliberately excludes. Pulling @types/node in here would put
 	// Node's globals on the Worker's type surface, which is exactly the mistake
-	// this config's narrow "types" array exists to prevent. They are verified by
-	// being executed (npm test) rather than by this typecheck.
+	// this config's narrow "types" array exists to prevent. They are typechecked
+	// by tsconfig.test.json (npm run typecheck:test), which extends this config
+	// and adds Node's types for the test files only.
 	"exclude": ["src/**/*.test.ts"]
 }
