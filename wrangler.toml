@@ -15,14 +15,15 @@ head_sampling_rate = 1
 
 [observability.logs]
 enabled = true
-invocation_logs = true
-persist = true
 head_sampling_rate = 1
+invocation_logs = false
+persist = true
 
 [observability.traces]
+enabled = false
+
+[observability.issues]
 enabled = true
-persist = true
-head_sampling_rate = 1
 
 [[r2_buckets]]
 binding = "DATA"
