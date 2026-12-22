@@ -166,6 +166,10 @@ const handler = {
 			if (denied) return denied;
 		}
 
+		// The homepage. Matched explicitly so the catch-all below can answer 404:
+		// deep links are query strings on this ONE path (/?judge=, /?q=, /?city=),
+		// never separate paths, so nothing legitimate depends on the catch-all.
+		if (p === "/") return htmlResponse(HTML);
 		if (p === "/api/city") return handleCity(url, env);
 		if (p === "/api/judge") return handleJudge(url, env);
 		if (p === "/api/seed") return handleSeed(url, env);
@@ -211,7 +215,14 @@ const handler = {
 			}
 		}
 
-		return htmlResponse(HTML);
+		// Unmatched path. Until 2026-12-22 this answered 200 with the homepage, so
+		// /wp-admin, /definitely-not-a-route and every other junk path was a soft
+		// 404: a crawler indexed it as a duplicate of /, and the edge cache kept one
+		// 5-minute entry per junk URL. The body is still the homepage (a person who
+		// mistyped a link lands somewhere useful), but the status says 404 and the
+		// response is never cached. A favicon/og-image missing from R2 also lands
+		// here, which is the honest answer for a missing asset.
+		return htmlResponse(HTML, 404, "no-store");
 	},
 
 	async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
@@ -422,12 +433,16 @@ const PUBLIC_CACHE = "public, max-age=300, stale-while-revalidate=3600";
 // The img-src host here and the L.tileLayer() URL are ONE fact in two places.
 // Changing either alone is silent: a tile host missing from img-src is blocked
 // with no server-side error and the map renders blank.
-function htmlResponse(body: string, status = 200): Response {
+function htmlResponse(
+	body: string,
+	status = 200,
+	cacheControl = PUBLIC_CACHE,
+): Response {
 	return new Response(body, {
 		status,
 		headers: {
 			"content-type": "text/html;charset=utf-8",
-			"cache-control": PUBLIC_CACHE,
+			"cache-control": cacheControl,
 			"content-security-policy":
 				"default-src 'self'; script-src 'self' 'unsafe-inline' https://unpkg.com; style-src 'self' 'unsafe-inline' https://unpkg.com https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https://tile.openstreetmap.org https://unpkg.com; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
 			"x-content-type-options": "nosniff",
