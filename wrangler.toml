@@ -1,4 +1,5 @@
 name = "judge-search"
+logpush = true
 workers_dev = true
 preview_urls = false
 main = "src/index.ts"
