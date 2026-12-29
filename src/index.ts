@@ -265,6 +265,12 @@ const handler = {
 // intentionally not wrapped — it is not an HTTP request.
 export default {
 	async fetch(request: Request, env: Env): Promise<Response> {
+		// RFC 10095: never accept plain HTTP on workers.dev; refuse before auth, no redirect.
+		if (/^http:\/\/[^/]+\.workers\.dev(:\d+)?\//.test(request.url))
+			return new Response("HTTPS required\n", {
+				status: 403,
+				headers: { "cache-control": "no-store" },
+			});
 		const start = Date.now();
 		try {
 			const res = await handler.fetch(request, env);
