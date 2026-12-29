@@ -33,4 +33,5 @@ bucket_name = "judge-data"
 crons = ["0 6 * * *"]
 
 [cache]
-enabled = true
+# Off: the cache ignores the scheme, so a cached https page answered plain http without the Worker guard (RFC 10095).
+enabled = false
