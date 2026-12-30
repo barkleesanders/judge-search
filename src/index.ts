@@ -1687,6 +1687,61 @@ async function handleUploadRaw(
 	return json({ uploaded: key, contentType });
 }
 
+/**
+ * Decide whether a freshly aggregated NY OCA result may replace the stored
+ * courts/new-york.json. Returns a 409 response to send back (and write
+ * nothing) when it may not, or null when the write should go ahead.
+ *
+ * Refused: a result with no judges, or one whose total_cases is below half of
+ * the stored total_cases. Allowed: a first import with at least one judge, and
+ * any refresh at or above that floor.
+ */
+async function refuseShrunkenNyImport(
+	next: CityData,
+	env: Env,
+): Promise<Response | null> {
+	let oldTotal: number | null = null;
+	const stored = await env.DATA.get("courts/new-york.json");
+	if (stored) {
+		try {
+			const parsed = JSON.parse(await stored.text()) as Partial<CityData>;
+			oldTotal =
+				typeof parsed.total_cases === "number" &&
+				Number.isFinite(parsed.total_cases)
+					? parsed.total_cases
+					: 0;
+		} catch (err) {
+			// An unreadable stored file protects nothing; treat it as empty so a
+			// good import can repair it. An empty import is still refused below.
+			// Say so, because the size floor is off for this one import.
+			console.error(
+				`[ny-oca] stored courts/new-york.json is unreadable, size check skipped: ${err instanceof Error ? err.message : String(err)}`,
+			);
+			oldTotal = 0;
+		}
+	}
+	const newTotal = next.total_cases;
+	const empty = next.judges.length === 0;
+	const shrunk = oldTotal !== null && oldTotal > 0 && newTotal < oldTotal * 0.5;
+	if (!empty && !shrunk) return null;
+
+	const reason = empty
+		? "new import has no judges with 10 or more cases"
+		: "new import has fewer than half the stored total_cases";
+	console.log(
+		`[ny-oca] REFUSING to publish courts/new-york.json — ${reason} (old ${oldTotal ?? "none"}, new ${newTotal})`,
+	);
+	return json(
+		{
+			error: `Refusing to overwrite courts/new-york.json: ${reason}. Stored data left unchanged.`,
+			old_total_cases: oldTotal,
+			new_total_cases: newTotal,
+			new_judges: next.judges.length,
+		},
+		409,
+	);
+}
+
 // ── API: Process NY OCA CSV stored in R2 ──
 // User uploads the raw CSV once (via wrangler r2 put ny-oca/NYS-YYYY.csv),
 // then this endpoint streams it, aggregates per-judge, and writes the
@@ -1888,6 +1943,17 @@ async function handleProcessNyOca(url: URL, env: Env): Promise<Response> {
 			revocation_bad: true,
 		},
 	};
+	// PUBLISH GUARD — same rule seedCity() applies to every other city. Until
+	// this existed, a header-only CSV (or one where no judge reaches 10 cases)
+	// overwrote a good courts/new-york.json with `judges: []`, `total_cases: 0`
+	// and answered 200, and the daily cron did the same thing silently. So
+	// before writing: an empty result is never published, and a result with
+	// fewer than half the stored cases (the 0.5 floor seedCity uses) does not
+	// replace the stored one. On refusal nothing is written at all — the
+	// stored judges, totals and timestamps stay exactly as they were.
+	const refusal = await refuseShrunkenNyImport(cityData, env);
+	if (refusal) return refusal;
+
 	// Enrich bios from CourtListener so each NY judge card has the same
 	// richness as LA/Seattle (gender, education, political affiliation,
 	// dates, photo). Best-effort — silent on failure.
