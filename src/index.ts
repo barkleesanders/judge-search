@@ -1710,9 +1710,13 @@ async function refuseShrunkenNyImport(
 				Number.isFinite(parsed.total_cases)
 					? parsed.total_cases
 					: 0;
-		} catch {
+		} catch (err) {
 			// An unreadable stored file protects nothing; treat it as empty so a
 			// good import can repair it. An empty import is still refused below.
+			// Say so, because the size floor is off for this one import.
+			console.error(
+				`[ny-oca] stored courts/new-york.json is unreadable, size check skipped: ${err instanceof Error ? err.message : String(err)}`,
+			);
 			oldTotal = 0;
 		}
 	}
