@@ -1942,7 +1942,11 @@ async function handleProcessNyOca(url: URL, env: Env): Promise<Response> {
 		buf += decoder.decode(value, { stream: true });
 		const stop = drain(false);
 		if (stop) {
-			await reader.cancel().catch(() => {});
+			await reader.cancel().catch((err: unknown) => {
+				console.warn(
+					`[ny-oca] could not cancel the CSV stream after a refused header: ${err instanceof Error ? err.message : String(err)}`,
+				);
+			});
 			return stop;
 		}
 	}
