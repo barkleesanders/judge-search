@@ -49,7 +49,14 @@ const JUDGE_FIELDS = [
 	"arraigning_judge_name",
 	"judge_at_arraignment",
 ];
-const COUNTY_FIELDS = ["county", "court_county", "arraignment_county"];
+// county_name is the column the Worker's own importer (handleProcessNyOca in
+// src/index.ts) reads from the same NY OCA file.
+const COUNTY_FIELDS = [
+	"county_name",
+	"county",
+	"court_county",
+	"arraignment_county",
+];
 const COURT_FIELDS = ["court", "court_name", "arraignment_court"];
 const FTA_FIELDS = [
 	"warrant_ordered_btw_arraign_and_dispo",
@@ -209,9 +216,10 @@ async function main() {
 
 			console.log("Detected columns:");
 			console.log(`  judge:        ${iJudge >= 0 ? cols[iJudge] : "MISSING"}`);
-			console.log(
-				`  county:       ${iCounty >= 0 ? cols[iCounty] : "missing (ok)"}`,
-			);
+			let countyLabel = "MISSING";
+			if (iCounty >= 0) countyLabel = cols[iCounty];
+			else if (includeAll) countyLabel = "missing (ok with --all-counties)";
+			console.log(`  county:       ${countyLabel}`);
 			console.log(
 				`  court:        ${iCourt >= 0 ? cols[iCourt] : "missing (ok)"}`,
 			);
@@ -232,6 +240,25 @@ async function main() {
 				);
 				console.error(
 					"Edit JUDGE_FIELDS in this script to include the right column name.",
+				);
+				process.exit(1);
+			}
+			// The default run publishes these rows as New York City. Without a
+			// county column there is nothing to filter on, so every county in the
+			// state would be counted as NYC. Refuse rather than mislabel them.
+			if (iCounty < 0 && !includeAll) {
+				console.error(
+					"ERROR: Could not find a county column, so the NYC-only filter cannot be applied.",
+				);
+				console.error(
+					"Columns present:",
+					[...headerMap.keys()].slice(0, 20).join(", "),
+				);
+				console.error(
+					"Edit COUNTY_FIELDS in this script to include the right column name,",
+				);
+				console.error(
+					"or re-run with --all-counties to include every county in the state.",
 				);
 				process.exit(1);
 			}
