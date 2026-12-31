@@ -1827,74 +1827,123 @@ async function handleProcessNyOca(url: URL, env: Env): Promise<Response> {
 		return !!s && s !== "no arrest" && s !== "null" && s !== "0" && s !== "n";
 	};
 
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		buf += decoder.decode(value, { stream: true });
+	// One CSV row. Returns a Response only to stop the whole import (a bad
+	// header); every ordinary row returns null.
+	const handleLine = (rawLine: string): Response | null => {
+		const line = rawLine.replace(/\r$/, "");
+		if (!line) return null;
+		const cols = parseLine(line);
+		if (!headerMap) {
+			const headersSeen = cols.map((c) => c.replace(/^\ufeff/, "").trim());
+			headerMap = new Map(headersSeen.map((c, i) => [c.toLowerCase(), i]));
+			const pick = (names: string[]): number => {
+				for (const n of names) {
+					const v = headerMap?.get(n);
+					if (v !== undefined) return v;
+				}
+				return -1;
+			};
+			iJudge = pick(["judge_name"]);
+			// OCA has shipped the county under more than one name. Without one,
+			// the NYC filter below cannot run, so every county would be
+			// published as New York City.
+			iCounty = pick([
+				"county_name",
+				"county",
+				"court_county",
+				"arraignment_county",
+			]);
+			iCourt = pick(["court_name"]);
+			iFta = pick(["warrant_ordered_btw_arraign_and_dispo"]);
+			iRearrest = pick(["rearrest"]);
+			iRevoc = pick(["remanded_to_jail_at_arraign"]);
+			if (iJudge < 0)
+				return json({ error: "judge column not found in CSV header" }, 422);
+			if (iCounty < 0 && !includeAll) {
+				console.error(
+					`[ny-oca] county column not found in ${key}, nothing written (headers: ${headersSeen.join(", ")})`,
+				);
+				return json(
+					{
+						error:
+							"county column not found in CSV header (looked for county_name, county, court_county, arraignment_county). Without it the New York City filter cannot run, so nothing was written. Pass all=true to import every county on purpose.",
+						headers_seen: headersSeen,
+					},
+					422,
+				);
+			}
+			return null;
+		}
+		rows++;
+		const raw = (cols[iJudge] || "").trim();
+		if (!raw || raw.toLowerCase() === "unknown") return null;
+		const county = iCounty >= 0 ? (cols[iCounty] || "").trim() : "";
+		if (!includeAll && county && !NYC_COUNTIES.has(county.toLowerCase())) {
+			filtered++;
+			return null;
+		}
+		const name = raw
+			.toLowerCase()
+			.split(/\s+/)
+			.map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
+			.join(" ")
+			.trim();
+		let rec = byJudge.get(name);
+		if (!rec) {
+			rec = {
+				county,
+				court: iCourt >= 0 ? cols[iCourt] || "" : "",
+				total: 0,
+				fta: 0,
+				rearrest: 0,
+				revoc: 0,
+			};
+			byJudge.set(name, rec);
+		}
+		rec.total++;
+		if (iFta >= 0 && truthy(cols[iFta])) rec.fta++;
+		if (iRearrest >= 0 && isRearrest(cols[iRearrest])) rec.rearrest++;
+		if (iRevoc >= 0 && truthy(cols[iRevoc])) rec.revoc++;
+		return null;
+	};
+
+	// Hands every complete line in `buf` to handleLine. At the end of the
+	// stream (`final`), whatever is left is the last row: a file need not end
+	// with a newline, and dropping that row used to lose a case per file.
+	const drain = (final: boolean): Response | null => {
 		let idx: number;
 		// biome-ignore lint/suspicious/noAssignInExpressions: loop pattern
 		while ((idx = buf.indexOf("\n")) >= 0) {
-			const line = buf.slice(0, idx).replace(/\r$/, "");
+			const line = buf.slice(0, idx);
 			buf = buf.slice(idx + 1);
-			if (!line) continue;
-			const cols = parseLine(line);
-			if (!headerMap) {
-				headerMap = new Map(
-					cols.map((c, i) => [
-						c
-							.replace(/^\ufeff/, "")
-							.trim()
-							.toLowerCase(),
-						i,
-					]),
-				);
-				const pick = (names: string[]): number => {
-					for (const n of names) {
-						const v = headerMap?.get(n);
-						if (v !== undefined) return v;
-					}
-					return -1;
-				};
-				iJudge = pick(["judge_name"]);
-				iCounty = pick(["county_name"]);
-				iCourt = pick(["court_name"]);
-				iFta = pick(["warrant_ordered_btw_arraign_and_dispo"]);
-				iRearrest = pick(["rearrest"]);
-				iRevoc = pick(["remanded_to_jail_at_arraign"]);
-				if (iJudge < 0)
-					return json({ error: "judge column not found in CSV header" }, 422);
-				continue;
-			}
-			rows++;
-			const raw = (cols[iJudge] || "").trim();
-			if (!raw || raw.toLowerCase() === "unknown") continue;
-			const county = iCounty >= 0 ? (cols[iCounty] || "").trim() : "";
-			if (!includeAll && county && !NYC_COUNTIES.has(county.toLowerCase())) {
-				filtered++;
-				continue;
-			}
-			const name = raw
-				.toLowerCase()
-				.split(/\s+/)
-				.map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
-				.join(" ")
-				.trim();
-			let rec = byJudge.get(name);
-			if (!rec) {
-				rec = {
-					county,
-					court: iCourt >= 0 ? cols[iCourt] || "" : "",
-					total: 0,
-					fta: 0,
-					rearrest: 0,
-					revoc: 0,
-				};
-				byJudge.set(name, rec);
-			}
-			rec.total++;
-			if (iFta >= 0 && truthy(cols[iFta])) rec.fta++;
-			if (iRearrest >= 0 && isRearrest(cols[iRearrest])) rec.rearrest++;
-			if (iRevoc >= 0 && truthy(cols[iRevoc])) rec.revoc++;
+			const stop = handleLine(line);
+			if (stop) return stop;
+		}
+		if (final && buf) {
+			const line = buf;
+			buf = "";
+			return handleLine(line);
+		}
+		return null;
+	};
+
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) {
+			// Flush the decoder. With { stream: true } it holds back an
+			// unfinished multi-byte sequence until the next chunk; at the end
+			// there is no next chunk, so this emits what is left (a truncated
+			// sequence becomes U+FFFD instead of silently vanishing).
+			buf += decoder.decode();
+			const stop = drain(true);
+			if (stop) return stop;
+			break;
+		}
+		buf += decoder.decode(value, { stream: true });
+		const stop = drain(false);
+		if (stop) {
+			await reader.cancel().catch(() => {});
+			return stop;
 		}
 	}
 
