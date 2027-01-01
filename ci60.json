@@ -1,0 +1,6 @@
+{
+  "hard_limit_seconds": 60,
+  "test_command": "npm test",
+  "build_command": "npm run build",
+  "slow_threshold": 10
+}
